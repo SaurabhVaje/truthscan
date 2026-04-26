@@ -1,9 +1,4 @@
 """
-TruthScan v5.0 — Active Global Search + Contradiction Detection
-===============================================================
-Key fix over v4: Added claim contradiction engine.
-Problem caught: "Iran SHUTS DOWN Strait" was matching real articles about
-"Iran OPENS Strait" (same keywords, opposite meaning) → wrongly REAL.
 
 New pipeline additions:
   - Directional claim extraction (what the text claims happened)
@@ -725,13 +720,21 @@ async def root():
 
 SPECIFIC_CLAIM_PATTERNS = [
     r"within \d+\s*(days?|weeks?|months?|hours?)",
+    r"\b\d+-day\b",
+    r"\b\d+-hour\b",
+    r"\b\d+-week\b",
+    r"in the next \d+\s*(days?|weeks?|months?|hours?)",
+    r"by (?:january|february|march|april|may|june|july|august|september|october|november|december)\b",
+    r"\b\d+\s*(detained|hostages?|prisoners?|sailors?|soldiers?|americans?|civilians?)\b",
+    r"\b\d+\s*(ships?|vessels?|warships?|drones?|missiles?)\b",
+    r"\$\d+(?:\.\d+)?\s*(?:billion|million|trillion)",
     r"\b\d+(\.\d+)?\s*percent\b",
     r"\b\d{1,3}(\.\d+)?%\b",
-    r"by (?:january|february|march|april|may|june|july|august|september|october|november|december)\b",
-    r"in the next \d+\s*(days?|weeks?|months?)",
-    r"\$\d+(?:\.\d+)?\s*(?:billion|million|trillion)",
-    r"above \d+\s*percent",  r"below \d+\s*percent",
+    r"above \d+\s*percent",
+    r"below \d+\s*percent",
     r"at least \d{3,}",
+    r"contingent on",
+    r"conditional on",
 ]
 
 EXAGGERATION_MARKERS = {
@@ -884,6 +887,12 @@ def compute_verdict(ling, agr, contradiction):
     # Exaggeration: extreme outcome language on a topic that IS covered (but mildly)
     is_exaggerated    = (exaggeration >= 1 and (is_strongly_related or all_c >= 1))
 
+    # Anonymous + Specific Claim — fabricated diplomatic leak signature
+    # Topic IS real (T1 confirms topic) but DETAILS are anonymous-sourced
+    # e.g. "45-day extension, 12 detained sailors, 72 hours" from anonymous officials
+    is_anon_specific_claim = (anon_sources >= 1 and spec_claims >= 2)
+    is_anon_specific_mild  = (anon_sources >= 1 and spec_claims >= 1 and ling["citation_signals"] <= 2)
+
     # ══════════════════════════════════════════════════════
     # STEP 3: VERDICT GATE RULES
     # Priority: hard disqualifiers > gate rules
@@ -934,21 +943,30 @@ def compute_verdict(ling, agr, contradiction):
             verdict, confidence = "FAKE", max(65, min(88, 70 + c_score*3))
         elif is_mildly_contradicted or is_exaggerated:
             verdict, confidence = "MISLEADING", max(58, min(82, 60 + int(ling_quality*0.5)))
+        elif is_anon_specific_claim:
+            # Real topic + specific claim from anonymous sources only = UNVERIFIED
+            conf = max(48, min(68, 52 + int(ling_quality * 0.4) - spec_claims*4))
+            verdict, confidence = "UNVERIFIED", conf
         elif ling["sensationalism_score"] >= 5:
-            # Sensational framing of a confirmed story = MISLEADING
             verdict, confidence = "MISLEADING", max(55, min(80, 58 + int(ling_quality*0.4)))
         else:
-            # T1 confirms + clean writing = REAL
             conf = max(62, min(88, 70 + int(ling_quality * 0.8) - spec_claims*4))
             verdict, confidence = "REAL", conf
 
     else:  # gate == "STRONG" (T1 >= 2)
         if is_contradicted:
             verdict, confidence = "MISLEADING", max(65, min(88, 68 + c_score*2))
+        elif is_anon_specific_claim:
+            # Even with 3 T1 confirms: T1 articles confirm the TOPIC not the CLAIM
+            # "45-day, 12 detained sailors, 72 hours" = anonymous-sourced specifics on real topic
+            conf = max(50, min(70, 55 + int(ling_quality * 0.3) - spec_claims*4))
+            verdict, confidence = "UNVERIFIED", conf
+        elif is_anon_specific_mild:
+            conf = max(48, min(72, 55 + int(ling_quality * 0.5) - spec_claims*3))
+            verdict, confidence = "UNVERIFIED", conf
         elif is_exaggerated and ling["sensationalism_score"] >= 4:
             verdict, confidence = "MISLEADING", max(60, min(85, 63 + int(ling_quality*0.4)))
         elif ling["sensationalism_score"] >= 7:
-            # Highly sensational version of confirmed story = MISLEADING
             verdict, confidence = "MISLEADING", max(60, min(82, 62 + int(ling_quality*0.3)))
         else:
             conf = max(72, min(97, 78 + int(ling_quality * 0.8) + int(div_score*3)))
@@ -966,6 +984,8 @@ def compute_verdict(ling, agr, contradiction):
         "has_specific_claims":     spec_claims > 0,
         "has_anonymous_sources":   anon_sources > 0,
         "conspiracy_journalism":   cons_journal > 0,
+        "anon_specific_claim":     is_anon_specific_claim,
+        "anon_specific_mild":      is_anon_specific_mild,
     }
 
     return {
