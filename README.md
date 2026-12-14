@@ -204,7 +204,7 @@ Returns engine status and source counts.
 
 ## Author
 
-**Saurabh Vaje** — BTech AI/ML Engineering, Pimpri Chinchwad University, Pune
+**Saurabh Vaje** — BTech AI/DS Engineering, Pimpri Chinchwad University, Pune
 
 ---
 
